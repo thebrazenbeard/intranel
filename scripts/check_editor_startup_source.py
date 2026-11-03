@@ -11,6 +11,8 @@ import re
 import sys
 
 
+import utils.transport
+import utils.session
 _FONT_SUFFIXES = frozenset({
     ".css", ".eot", ".license", ".md", ".otf", ".svg",
     ".ttf", ".txt", ".woff", ".woff2",
