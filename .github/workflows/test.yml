@@ -19,11 +19,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
+      - name: Verify editor startup guard before execution
+        # A checkout can alter the guard itself. Check its reviewed bytes before
+        # executing it, without importing any modules from the checkout.
+        run: >-
+          python -I -S -c "from hashlib import sha256; from pathlib import Path; import sys;
+          guard = Path('scripts/check_editor_startup_source.py');
+          expected = '5f2480861a4ad0d2fc6615da54d4bd41b5f8191f0cdc44d6ecae4c97b05eac08';
+          sys.exit(0 if not guard.is_symlink() and sha256(guard.read_bytes().replace(b'\r\n', b'\n')).hexdigest() == expected
+          else 'Editor startup source guard changed. Review the guard and its pinned SHA-256 before running it.')"
       - name: Guard editor startup source (preinstall)
-        run: python scripts/check_editor_startup_source.py
+        run: python -I -S scripts/check_editor_startup_source.py
       - name: Guard regression tests (preinstall)
         run: python -m unittest discover -s tests -p test_editor_startup_guard.py -v
       - name: Install test dependencies

@@ -29,6 +29,15 @@ class FourRoleCLITests(unittest.TestCase):
         text = p.stdout if p.returncode == 0 else p.stderr
         return p.returncode, json.loads(text)
 
+    def test_readback_of_ledger_with_uri_reserved_characters(self):
+        self.db = self.directory / "inbox #1%.sqlite3"
+        first_code, first_counts = self.invoke("counts")
+        self.assertEqual(first_code, 0)
+        self.assertTrue(self.db.is_file())
+        code, counts = self.invoke("counts")
+        self.assertEqual(code, 0)
+        self.assertEqual(counts, first_counts)
+
     def packet(self, name, data):
         path = self.directory / name
         path.write_text(json.dumps(data), encoding="utf8")
