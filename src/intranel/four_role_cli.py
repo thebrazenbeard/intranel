@@ -10,6 +10,7 @@ authentication. Example:
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
@@ -45,7 +46,8 @@ def run(argv: list[str] | None = None) -> dict:
         return audit_local_inbox(args.ledger, args.staging_ledger,
                                  expected_target=args.expected_target)
     if not args.expected_target and args.ledger.is_file() and not args.ledger.is_symlink():
-        with sqlite3.connect(f"file:{args.ledger}?mode=ro", uri=True) as db:
+        ledger_uri = args.ledger.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(ledger_uri, uri=True)) as db:
             bound = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                                "AND name='receiver_binding'").fetchone()
         if bound is not None:
