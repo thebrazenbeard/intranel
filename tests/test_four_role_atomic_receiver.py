@@ -52,6 +52,30 @@ class AtomicRoleReceiverTests(TestCase):
         self.assertFalse(replay["ack_accepted"])
         self.assertFalse(replay["delivered"])
 
+    def test_classification_cannot_mix_source_refs_across_read_snapshots(self):
+        with closing(sqlite3.connect(self.path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            original_source = "github:comment/1"
+            self.receiver.receive(self._packet(self.reply), original_source)
+
+            validate = self.receiver._check_staged
+
+            def validate_then_change_source(*args):
+                validate(*args)
+                with writer:
+                    writer.execute(
+                        "UPDATE observed SET source_ref=? WHERE conversation_id=? AND message_id=?",
+                        ("github:comment/2", CONVERSATION, "reply-1"),
+                    )
+
+            with patch.object(self.receiver, "_check_staged", side_effect=validate_then_change_source):
+                snapshot = self.receiver.classify(CONVERSATION, "reply-1")
+
+        self.assertEqual(snapshot["classification"], "CAUSALLY_MATCHED_UNAUTHENTICATED")
+        self.assertEqual(snapshot["source_ref"], original_source)
+        fresh = self.receiver.classify(CONVERSATION, "reply-1")
+        self.assertEqual(fresh["classification"], "HOLD_STAGED_RECEIPT_INVALID")
+
     def test_existing_unpaired_observation_holds_not_backfilled(self):
         with self.assertRaises(CoordinationError):
             self.receiver.observe(self.reply, "legacy:observer-only")
