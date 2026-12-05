@@ -140,93 +140,98 @@ class FourRoleLedger:
 
     def classify(self, conversation_id: str, message_id: str) -> dict[str, Any]:
         with self._db() as db:
-            # One read snapshot for target, parent, sibling, and collision evidence.
             if not db.in_transaction:
                 db.execute("BEGIN")
             if type(self) is FourRoleLedger and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receiver_binding'").fetchone() is not None:
                 raise CoordinationError("receiver-bound ledger requires receiver classification")
-            row = db.execute("SELECT conversation_id,message_id,content,digest,source_ref FROM observed "
-                             "WHERE conversation_id=? AND message_id=?",
-                             (conversation_id, message_id)).fetchone()
-            if row is None:
-                raise CoordinationError("not observed")
-            m = _checked_observation(row)
-            collision = db.execute(
-                "SELECT 1 FROM collisions WHERE conversation_id=? AND message_id=? LIMIT 1",
-                (conversation_id, message_id)
-            ).fetchone()
-            result = {
-                "classification": "REQUEST_STAGED_UNDELIVERED",
-                "digest": row["digest"],
-                "source_ref": row["source_ref"],
-                "origin_authenticated": False, "delivered": False, "ack_accepted": False,
-                "executed": False
-            }
-            if collision is not None:
-                result["classification"] = "IDENTITY_COLLISION"
-                return result
-            if m.performative is Performative.REQUEST:
-                return result
-            result["classification"] = "UNMATCHED_REPLY"
-            if m.expires_at is not None:
-                expiry = datetime.fromisoformat(m.expires_at.replace("Z", "+00:00"))
-                if datetime.now(timezone.utc) > expiry:
-                    result["classification"] = "EXPIRED_REPLY"
-                    return result
-            parent = db.execute(
-                "SELECT conversation_id,message_id,content,digest FROM observed WHERE conversation_id=? AND message_id=?",
-                (m.conversation_id, m.parent_message_id)
-            ).fetchone()
-            if parent is None:
-                return result
-            # A reused parent identity with conflicting content poisons every
-            # dependent reply, even if its digest matched the first version.
-            # Never keep describing a reply as causally matched after the
-            # purported coordinator REQUEST becomes identity-ambiguous.
-            poisoned_parent = db.execute(
-                "SELECT 1 FROM collisions WHERE conversation_id=? AND message_id=? LIMIT 1",
-                (m.conversation_id, m.parent_message_id),
-            ).fetchone()
-            if poisoned_parent is not None:
-                result["classification"] = "PARENT_IDENTITY_COLLISION"
-                return result
-            req = _checked_observation(parent)
-            if req.performative is not Performative.REQUEST:
-                result["classification"] = "WRONG_PARENT_TYPE"
-                return result
-            if (req.target != m.origin or req.origin != m.target
-                    or req.reply_to != m.target
-                    or req.exact_subject != m.exact_subject
-                    or req.conversation_id != m.conversation_id
-                    or req.operation_id != m.operation_id
-                    or m.to_mapping()["payload"]["request_digest"] != parent["digest"]):
-                result["classification"] = "CAUSAL_CONFLICT"
-                return result
-            if req.expires_at is not None:
-                expiry = datetime.fromisoformat(req.expires_at.replace("Z", "+00:00"))
-                if datetime.now(timezone.utc) > expiry:
-                    result["classification"] = "EXPIRED_REQUEST"
-                    return result
-            # Distinct message IDs from the same self-declared participant
-            # referencing one coordinator request are revisions or competing
-            # claims, not additional independent votes/acknowledgments.
-            # Do not choose a winner from arrival order or GitHub authorship.
-            siblings = db.execute(
-                "SELECT conversation_id,message_id,content,digest FROM observed WHERE conversation_id=? AND message_id<>?",
-                (m.conversation_id, m.message_id),
-            ).fetchall()
-            for sibling in siblings:
-                other = _checked_observation(sibling)
-                if (other.performative in _REPLIES
-                        and other.origin == m.origin
-                        and other.target == m.target
-                        and other.parent_message_id == m.parent_message_id):
-                    result["classification"] = "MULTIPLE_REPLY_CLAIMS_RECONCILIATION_REQUIRED"
-                    return result
-            result["classification"] = "CAUSALLY_MATCHED_UNAUTHENTICATED"
-            result["parent_request_digest"] = parent["digest"]
-            result["reply_performative"] = m.performative.value
+            return FourRoleLedger._classify_snapshot(db, conversation_id, message_id)
+
+    @staticmethod
+    def _classify_snapshot(db: sqlite3.Connection, conversation_id: str,
+                           message_id: str) -> dict[str, Any]:
+        row = db.execute("SELECT conversation_id,message_id,content,digest,source_ref FROM observed "
+                         "WHERE conversation_id=? AND message_id=?",
+                         (conversation_id, message_id)).fetchone()
+        if row is None:
+            raise CoordinationError("not observed")
+        m = _checked_observation(row)
+        collision = db.execute(
+            "SELECT 1 FROM collisions WHERE conversation_id=? AND message_id=? LIMIT 1",
+            (conversation_id, message_id)
+        ).fetchone()
+        result = {
+            "classification": "REQUEST_STAGED_UNDELIVERED",
+            "digest": row["digest"],
+            "source_ref": row["source_ref"],
+            "origin_authenticated": False, "delivered": False, "ack_accepted": False,
+            "executed": False
+        }
+        if collision is not None:
+            result["classification"] = "IDENTITY_COLLISION"
             return result
+        if m.performative is Performative.REQUEST:
+            return result
+        result["classification"] = "UNMATCHED_REPLY"
+        now = datetime.now(timezone.utc)
+        if m.expires_at is not None:
+            expiry = datetime.fromisoformat(m.expires_at.replace("Z", "+00:00"))
+            if now > expiry:
+                result["classification"] = "EXPIRED_REPLY"
+                return result
+        parent = db.execute(
+            "SELECT conversation_id,message_id,content,digest FROM observed WHERE conversation_id=? AND message_id=?",
+            (m.conversation_id, m.parent_message_id)
+        ).fetchone()
+        if parent is None:
+            return result
+        # A reused parent identity with conflicting content poisons every
+        # dependent reply, even if its digest matched the first version.
+        # Never keep describing a reply as causally matched after the
+        # purported coordinator REQUEST becomes identity-ambiguous.
+        poisoned_parent = db.execute(
+            "SELECT 1 FROM collisions WHERE conversation_id=? AND message_id=? LIMIT 1",
+            (m.conversation_id, m.parent_message_id),
+        ).fetchone()
+        if poisoned_parent is not None:
+            result["classification"] = "PARENT_IDENTITY_COLLISION"
+            return result
+        req = _checked_observation(parent)
+        if req.performative is not Performative.REQUEST:
+            result["classification"] = "WRONG_PARENT_TYPE"
+            return result
+        if (req.target != m.origin or req.origin != m.target
+                or req.reply_to != m.target
+                or req.exact_subject != m.exact_subject
+                or req.conversation_id != m.conversation_id
+                or req.operation_id != m.operation_id
+                or m.to_mapping()["payload"]["request_digest"] != parent["digest"]):
+            result["classification"] = "CAUSAL_CONFLICT"
+            return result
+        if req.expires_at is not None:
+            expiry = datetime.fromisoformat(req.expires_at.replace("Z", "+00:00"))
+            if now > expiry:
+                result["classification"] = "EXPIRED_REQUEST"
+                return result
+        # Distinct message IDs from the same self-declared participant
+        # referencing one coordinator request are revisions or competing
+        # claims, not additional independent votes/acknowledgments.
+        # Do not choose a winner from arrival order or GitHub authorship.
+        siblings = db.execute(
+            "SELECT conversation_id,message_id,content,digest FROM observed WHERE conversation_id=? AND message_id<>?",
+            (m.conversation_id, m.message_id),
+        ).fetchall()
+        for sibling in siblings:
+            other = _checked_observation(sibling)
+            if (other.performative in _REPLIES
+                    and other.origin == m.origin
+                    and other.target == m.target
+                    and other.parent_message_id == m.parent_message_id):
+                result["classification"] = "MULTIPLE_REPLY_CLAIMS_RECONCILIATION_REQUIRED"
+                return result
+        result["classification"] = "CAUSALLY_MATCHED_UNAUTHENTICATED"
+        result["parent_request_digest"] = parent["digest"]
+        result["reply_performative"] = m.performative.value
+        return result
 
     def counts(self) -> dict[str, int]:
         with self._db() as db:

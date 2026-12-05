@@ -125,6 +125,7 @@ class AtomicRoleReceiver(FourRoleLedger):
     def classify(self, conversation_id: str, message_id: str) -> dict[str, Any]:
         """Public classification requires paired inbound or marked outbound data."""
         with self._db() as db:
+            db.execute("BEGIN")
             row = db.execute(
                 "SELECT content,digest,source_ref FROM observed "
                 "WHERE conversation_id=? AND message_id=?",
@@ -206,7 +207,7 @@ class AtomicRoleReceiver(FourRoleLedger):
                             or content_digest(parent_msg) != parent["digest"]):
                         held["classification"] = "HOLD_PARENT_REQUEST_TAMPERED"
                         return held
-        return FourRoleLedger.classify(self, conversation_id, message_id)
+            return self._classify_snapshot(db, conversation_id, message_id)
 
     def _after_observation_before_stage(self) -> None:
         """Deterministic fault seam; an exception rolls back BOTH writes."""
