@@ -88,18 +88,23 @@ def verify_latent_artifact(
     ref: LatentArtifactRef,
     artifact: bytes,
     *,
+    producer_model_sha256: str,
     receiver_model_sha256: str,
     test_case_id: str,
 ) -> tuple[float, ...]:
     """Validate caller-supplied bytes and return finite values in wire order.
 
-    Matching receiver and case identifiers is an integrity check, not proof of
-    origin or actual model compatibility. The producer digest is metadata.
+    Supply expected model digests and case ID from independent local context,
+    not from the reference. Matching metadata does not authenticate origin,
+    establish model compatibility, or authorize artifact use.
     """
     if type(ref) is not LatentArtifactRef:
         raise ValueError("reference must be a validated LatentArtifactRef")
+    _check_digest(producer_model_sha256, "producer_model_sha256")
     _check_digest(receiver_model_sha256, "receiver_model_sha256")
     _check_case(test_case_id)
+    if producer_model_sha256 != ref.producer_model_sha256:
+        raise ValueError("producer model mismatch")
     if receiver_model_sha256 != ref.receiver_model_sha256:
         raise ValueError("receiver model mismatch")
     if test_case_id != ref.test_case_id:

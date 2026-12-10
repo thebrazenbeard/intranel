@@ -10,7 +10,10 @@ from intranel.experimental_latent import parse_latent_reference, verify_latent_a
 
 PRODUCER = sha256(b"synthetic producer profile").hexdigest()
 RECEIVER = sha256(b"synthetic receiver profile").hexdigest()
-ARMS = ("matched_reference", "compact_json", "prose", "wrong_case", "missing_artifact")
+ARMS = (
+    "matched_reference", "compact_json", "prose", "wrong_case",
+    "wrong_content_valid_metadata", "missing_artifact",
+)
 
 
 def wire_packet(case, payload):
@@ -31,7 +34,8 @@ def construct(case, answer, arm):
     if arm == "prose":
         return wire_packet(case, {"text": f"The diagnostic code for this case is CODE_{answer}."}), {}
     ref_case = "different-case" if arm == "wrong_case" else case
-    value = (answer + 1) % 4 if arm == "wrong_case" else answer
+    wrong_content = arm in ("wrong_case", "wrong_content_valid_metadata")
+    value = (answer + 1) % 4 if wrong_content else answer
     artifact = pack("<4f", *(float(i == value) for i in range(4)))
     digest = sha256(artifact).hexdigest()
     payload = {
@@ -53,14 +57,16 @@ def receive(wire, artifacts, expected_case):
         return int(msg.payload["text"].rsplit("_", 1)[-1].removesuffix("."))
     try:
         ref = parse_latent_reference(msg.payload)
-        if ref.producer_model_sha256 != PRODUCER:
-            return None
         raw = artifacts.get(ref.sha256)
         if raw is None:
             return None
-        vector = verify_latent_artifact(ref, raw, receiver_model_sha256=RECEIVER,
-                                        test_case_id=expected_case)
-        return max(range(len(vector)), key=vector.__getitem__)
+        vector = verify_latent_artifact(
+            ref, raw, producer_model_sha256=PRODUCER,
+            receiver_model_sha256=RECEIVER, test_case_id=expected_case,
+        )
+        if ref.shape != (4,) or vector.count(1.0) != 1 or vector.count(0.0) != 3:
+            return None
+        return vector.index(1.0)
     except ValueError:
         return None
 

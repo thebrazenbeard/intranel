@@ -37,7 +37,8 @@ class ExperimentalLatentTests(unittest.TestCase):
     def check_artifact(self, data, *, receiver=RECEIVER, case=CASE, ref=None):
         return verify_latent_artifact(
             ref if ref is not None else self.ref, data,
-            receiver_model_sha256=receiver, test_case_id=case,
+            producer_model_sha256=PRODUCER, receiver_model_sha256=receiver,
+            test_case_id=case,
         )
 
     def test_float32_little_endian_roundtrip(self):
@@ -104,6 +105,25 @@ class ExperimentalLatentTests(unittest.TestCase):
             self.check_artifact(self.data, receiver=PRODUCER)
         with self.assertRaises(ValueError):
             self.check_artifact(self.data, case="case-02")
+
+    def test_valid_foreign_artifacts_do_not_verify_in_local_scope(self):
+        local = {
+            "producer_model_sha256": PRODUCER,
+            "receiver_model_sha256": RECEIVER,
+            "test_case_id": CASE,
+        }
+        for field, foreign_value in (
+            ("producer_model_sha256", "3" * 64),
+            ("test_case_id", "case-foreign"),
+        ):
+            with self.subTest(foreign_field=field):
+                foreign = {**local, field: foreign_value}
+                values = (1.25, -2.5)
+                artifact = struct.pack("<2f", *values)
+                ref = parse_latent_reference(payload_for(artifact, **foreign))
+                self.assertEqual(verify_latent_artifact(ref, artifact, **foreign), values)
+                with self.assertRaises(ValueError):
+                    verify_latent_artifact(ref, artifact, **local)
 
     def test_truncated_extended_modified_and_mutable_bytes_are_rejected(self):
         bad = (self.data[:-1], self.data + b"\0", b"\xff" + self.data[1:], bytearray(self.data))

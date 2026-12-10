@@ -7,7 +7,7 @@ INTRANEL/1 parser, canonical bytes, admission rules, and transport holds are unc
 
 A trusted experimental caller can wrap metadata in an ordinary read-only envelope and
 supply separately authorized, already-exported artifact bytes to the receiver. The
-`intranel.experimental_latent` helper checks the expected receiver model hash and case,
+`intranel.experimental_latent` helper checks independently supplied expected producer and receiver model hashes and case,
 declared shape/codec/size, exact SHA-256 digest, and finite float32 contents. No URLs,
 paths, inline vectors, or extra claims are accepted by the reference parser. An artifact
 digest is integrity evidence, not proof of origin, compatibility, permission or meaning.
@@ -22,13 +22,15 @@ PYTHONPATH=src python experiments/latent-reference/benchmark.py
 ```
 
 The smoke benchmark runs the same synthetic answer through the existing envelope in
-matched reference, compact JSON, plain text, wrong-case reference and missing-artifact
-arms. It reports correctness, abstention, packet bytes and separate artifact bytes, and
+matched reference, compact JSON, plain text, wrong-case reference, same-case wrong content
+with valid metadata, and missing-artifact arms. It reports correctness, abstention, packet bytes and separate artifact bytes, and
 elapsed local encode/read/decode time. It compares a tiny one-hot synthetic vector to
 the same information as an index or phrase; it does not measure model latency,
 bandwidth at scale, independent authorization, custody, meaning, wake latency, or
 durable learning. Equal utility with a smaller compact packet is evidence against
-replacing typed messages for this kind of exchange, not a defect to conceal.
+replacing typed messages for this kind of exchange, not a defect to conceal. A foreign
+case should be rejected; an internally consistent but wrong same-case vector is expected
+to be decoded and scored wrong. Passing integrity checks is not a semantic guarantee.
 
 Before any actual agent trial, require an independently approved export/import API
 and a dedicated authorized runtime; the codec cannot make two model representations
